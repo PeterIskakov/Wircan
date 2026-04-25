@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="wircan.vcxproj" Id="20979ca0-1123-4e08-9148-5f6780bdbf0c" />
+</Solution>
