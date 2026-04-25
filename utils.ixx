@@ -1,10 +1,12 @@
-export module utils;
+module;
 
 #include <string>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <map>
+
+export module utils;
 
 namespace fs = std::filesystem;
 
@@ -18,7 +20,7 @@ std::string rtrim(const std::string& s) {
 	return std::string(s.begin(), end);
 }
 
-std::string trim(const std::string& s) {
+export std::string trim(const std::string& s) {
 	return ltrim(rtrim(s));
 }
 
