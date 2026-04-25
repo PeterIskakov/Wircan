@@ -26,7 +26,7 @@ export class IniFile {
 private:
 	std::map<std::string, std::map<std::string, std::string>> ini;
 public:
-	static inline const char* DEFAULT_GROUP = "default";
+	static inline const std::string DEFAULT_GROUP = "default";
 	IniFile() {
 		ini = {};
 	}
@@ -41,8 +41,8 @@ public:
 		return ini[group].contains(key);
 	}
 
-	std::optional<std::string> getValue(const std::string& group, const std::string& key) {
-		if (!hasKey(group, key)) return std::nullopt;
+	std::string getValue(const std::string& group, const std::string& key) {
+		if (!hasKey(group, key)) return "";
 
 		return ini[group][key];
 	}
