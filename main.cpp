@@ -11,6 +11,5 @@ int main(int argc, char* argv[]) {
 		return 0;
 	}
 	BuildSystem app{};
-	std::span<const char*> args(argv, argc);
-	app.run(args);
+	app.run(argv[1]);
 }
