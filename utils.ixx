@@ -33,20 +33,20 @@ public:
 		ini = {};
 	}
 
-	bool hasGroup(const std::string& group) {
+	bool hasGroup(const std::string& group) const {
 		return ini.contains(group);
 	}
 
-	bool hasKey(const std::string& group, const std::string& key) {
+	bool hasKey(const std::string& group, const std::string& key) const {
 		if (!hasGroup(group)) return false;
-
-		return ini[group].contains(key);
+		
+		return ini.at(group).contains(key);
 	}
 
-	std::string getValue(const std::string& group, const std::string& key) {
+	std::string getValue(const std::string& group, const std::string& key) const {
 		if (!hasKey(group, key)) return "";
 
-		return ini[group][key];
+		return ini.at(group).at(key);
 	}
 
 	void set(const std::string& group, const std::string& key, const std::string& value) {
@@ -54,12 +54,12 @@ public:
 	}
 
 	// Returns true if successful, false if failed to write
-	bool saveTo(const fs::path& filePath) {
+	bool saveTo(const fs::path& filePath) const {
 		std::ofstream file(filePath);
 		if (!file.is_open()) return false;
 
 		if (hasGroup(IniFile::DEFAULT_GROUP)) {
-			for (auto const& [key, val] : ini[IniFile::DEFAULT_GROUP]) {
+			for (auto const& [key, val] : ini.at(IniFile::DEFAULT_GROUP)) {
 				file << key << " = " << val << '\n';
 			}
 		}

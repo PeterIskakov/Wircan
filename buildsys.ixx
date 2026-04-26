@@ -45,7 +45,7 @@ struct BuildProperties {
 		return ini;
 	}
 
-	void fromIni(IniFile& ini) {
+	void fromIni(const IniFile& ini) {
 		name = ini.getValue(IniFile::DEFAULT_GROUP, "name");
 		compiler = ini.getValue("building", "compiler");
 		flags = ini.getValue("building", "flags");
