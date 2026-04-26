@@ -4,6 +4,7 @@ module;
 #include <string>
 #include <filesystem>
 #include <iostream>
+#include <cstdlib>
 
 export module buildsys;
 
@@ -11,12 +12,27 @@ import utils;
 
 namespace fs = std::filesystem;
 
+bool isCppExtension(const std::string& ext) {
+	return ext == ".cpp" || ext == ".ixx" || ext == ".cppm" || ext == ".cxx" || ext == ".c++";
+}
+
+bool runCommand(const std::string& cmd) {
+	int ret = std::system(cmd.c_str());
+//#ifdef _WIN32
+//	int code = ret;
+//#else
+//	int code = WIFEXITED(ret) ? WEXITSTATUS(ret) : -1;
+//#endif
+	return ret == 0;
+}
+
 struct BuildProperties {
 	std::string name = "MyProject";
 	std::string compiler = "clang";
 	std::string flags = "-std=c++20";
 	fs::path sourceDir = fs::current_path() / "src";
 	fs::path includeDir = fs::current_path() / "src";
+	fs::path buildDir = fs::current_path() / "build";
 	
 	IniFile toIni() const {
 		IniFile ini = {};
@@ -25,15 +41,17 @@ struct BuildProperties {
 		ini.set("building", "flags", flags);
 		ini.set("directories", "source", sourceDir.lexically_relative(fs::current_path()).generic_string());
 		ini.set("directories", "include", includeDir.lexically_relative(fs::current_path()).generic_string());
+		ini.set("directories", "build", buildDir.lexically_relative(fs::current_path()).generic_string());
 		return ini;
 	}
 
-	void fromIni(IniFile ini) {
+	void fromIni(IniFile& ini) {
 		name = ini.getValue(IniFile::DEFAULT_GROUP, "name");
 		compiler = ini.getValue("building", "compiler");
 		flags = ini.getValue("building", "flags");
 		sourceDir = { ini.getValue("directories", "source") };
 		includeDir = { ini.getValue("directories", "include") };
+		buildDir = { ini.getValue("directories", "build") };
 	}
 };
 
@@ -66,10 +84,54 @@ private:
 		}
 	}
 
+
 	void buildProject() {
+		std::optional<IniFile> file = IniFile::loadFrom(fs::current_path() / "wircan.ini");
+		if (!file.has_value()) {
+			std::cout << "No valid wircan.ini in this directory!\n";
+			return;
+		}
+		IniFile ini = file.value();
+
+		BuildProperties props = {};
+		props.fromIni(ini);
+		fs::create_directories(props.buildDir);
 		
 
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.sourceDir)) {
+			if (entry.is_regular_file() && isCppExtension(entry.path().extension().string())) {
+				fs::path oPath = fs::current_path() / props.buildDir / entry.path().lexically_relative(props.sourceDir);
+				oPath.replace_extension(".o");
 
+				if (fs::exists(oPath) && fs::is_regular_file(oPath)) {
+					if (fs::last_write_time(oPath) > entry.last_write_time()) continue;
+				}
+				std::cout << "Compiling file: " << entry.path().string() << '\n';
+				fs::create_directories(oPath.parent_path());
+
+				std::string cmd = props.compiler + ' ' + props.flags + " -c " + entry.path().string() + " -o " + oPath.string();
+				std::cout << "Running: " << cmd << '\n';
+				if (!runCommand(cmd)) {
+					std::cout << "Error compiling file: " << entry.path().string() << '\n';
+					return;
+				}
+			}
+		}
+
+		std::string cmd = props.compiler + ' ';
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.buildDir)) {
+			if (entry.is_regular_file() && entry.path().extension() == ".o") {
+				cmd += entry.path().string() + ' ';
+			}
+		}
+		cmd += "-o " + props.name;
+		std::cout << "Running: " << cmd << '\n';
+		if (!runCommand(cmd)) {
+			std::cout << "Error linking files!\n";
+		}
+		else {
+			std::cout << "Build completed!\n";
+		}
 	}
 
 public:
