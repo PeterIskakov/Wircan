@@ -13,7 +13,7 @@ import utils;
 namespace fs = std::filesystem;
 
 bool isCppExtension(const std::string& ext) {
-	return ext == ".cpp" || ext == ".ixx" || ext == ".cppm" || ext == ".cxx" || ext == ".c++";
+	return ext == ".cpp" || ext == ".ixx" || ext == ".cppm" || ext == ".cxx" || ext == ".c++" || ext == ".c";
 }
 
 bool runCommand(const std::string& cmd) {
@@ -29,7 +29,7 @@ bool runCommand(const std::string& cmd) {
 struct BuildProperties {
 	std::string name = "MyProject";
 	std::string compiler = "clang";
-	std::string flags = "-std=c++20";
+	std::string flags = "-MMD -std=c++20";
 	fs::path sourceDir = fs::current_path() / "src";
 	fs::path includeDir = fs::current_path() / "src";
 	fs::path buildDir = fs::current_path() / "build";
@@ -84,6 +84,17 @@ private:
 		}
 	}
 
+	void compile(const fs::path& in, const fs::path& out, const BuildProperties& props) {
+		std::cout << "Compiling file: " << in.string() << '\n';
+		fs::create_directories(out.parent_path());
+
+		std::string cmd = props.compiler + ' ' + props.flags + " -c " + in.string() + " -o " + out.string();
+		std::cout << "Running: " << cmd << '\n';
+		if (!runCommand(cmd)) {
+			std::cout << "Error compiling file: " << in.string() << '\n';
+			return;
+		}
+	}
 
 	void buildProject() {
 		std::optional<IniFile> file = IniFile::loadFrom(fs::current_path() / "wircan.ini");
@@ -97,25 +108,48 @@ private:
 		props.fromIni(ini);
 		fs::create_directories(props.buildDir);
 		
-
+		bool modified = false;
 		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.sourceDir)) {
 			if (entry.is_regular_file() && isCppExtension(entry.path().extension().string())) {
 				fs::path oPath = fs::current_path() / props.buildDir / entry.path().lexically_relative(props.sourceDir);
 				oPath.replace_extension(".o");
-
-				if (fs::exists(oPath) && fs::is_regular_file(oPath)) {
-					if (fs::last_write_time(oPath) > entry.last_write_time()) continue;
+				if (!fs::exists(oPath)) {
+					compile(entry.path(), oPath, props);
+					modified = true;
+					continue;
 				}
-				std::cout << "Compiling file: " << entry.path().string() << '\n';
-				fs::create_directories(oPath.parent_path());
 
-				std::string cmd = props.compiler + ' ' + props.flags + " -c " + entry.path().string() + " -o " + oPath.string();
-				std::cout << "Running: " << cmd << '\n';
-				if (!runCommand(cmd)) {
-					std::cout << "Error compiling file: " << entry.path().string() << '\n';
-					return;
+				fs::path dPath = oPath;
+				dPath.replace_extension(".d");
+				std::optional<DependencyFile> deps = DependencyFile::parseFromFile(dPath);
+				if (!deps.has_value()) {
+					compile(entry.path(), oPath, props);
+					modified = true;
+					continue;
+				}
+
+				DependencyFile d = deps.value();
+				fs::file_time_type t = fs::last_write_time(oPath);
+				bool skip = true;
+				for (const std::string& s : d.dependencies) {
+					fs::path p{ s };
+
+					if (t < fs::last_write_time(p)) {
+						skip = false;
+						break;
+					}
+				}
+
+				if (!skip) {
+					compile(entry.path(), oPath, props);
+					modified = true;
 				}
 			}
+		}
+
+		if (fs::exists(props.name) && !modified) {
+			std::cout << "Current build is up to date!\n";
+			return;
 		}
 
 		std::string cmd = props.compiler + ' ';
@@ -125,7 +159,7 @@ private:
 			}
 		}
 		cmd += "-o " + props.name;
-		std::cout << "Running: " << cmd << '\n';
+		std::cout << "Linking: " << cmd << '\n';
 		if (!runCommand(cmd)) {
 			std::cout << "Error linking files!\n";
 		}
