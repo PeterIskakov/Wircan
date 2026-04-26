@@ -38,7 +38,7 @@ public:
 	}
 
 	bool hasKey(const std::string& group, const std::string& key) {
-		if (hasGroup(group)) return false;
+		if (!hasGroup(group)) return false;
 
 		return ini[group].contains(key);
 	}
