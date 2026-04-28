@@ -7,6 +7,10 @@ module;
 #include <iostream>
 #include <cstdlib>
 #include <vector>
+#include <stack>
+#include <mutex>
+#include <thread>
+#include <latch>
 
 #include "toml.hpp"
 
@@ -32,7 +36,7 @@ struct BuildProperties {
 	std::string compiler = "clang";
 	std::string standard = "c++20";
 	std::string compilerFlags = "";
-	std::vector<std::string> fileTypes = { ".cpp", ".c", ".cc", ".cxx", ".ixx", ".cppm", ".mxx", ".ccm" };
+	std::vector<std::string> fileTypes = { ".cpp", ".c", ".cc", ".cxx" };
 
 	fs::path sourceDir = fs::current_path() / "src";
 	fs::path buildDir = fs::current_path() / "build";
@@ -124,24 +128,25 @@ private:
 		std::cout << "Project successfully initialized!\n";
 	}
 
-	void compile(const fs::path& in, const fs::path& out, const BuildProperties& props) {
-		std::cout << "Compiling file: " << in.string() << '\n';
+	static void compile(const fs::path& in, const fs::path& out, const BuildProperties& props) {
+		std::cout << "Compiling file: " + in.string() + '\n';
 		fs::create_directories(out.parent_path());
 
 		std::string includes = "";
 		for (const fs::path& inc : props.includeDirs) {
+			if (inc.string() == "") continue;
 			includes += " -I" + inc.string();
 		}
 
 		std::string cmd = props.compiler + " -MMD -std=" + props.standard + ' ' + props.compilerFlags + includes + " -c " + in.string() + " -o " + out.string();
-		std::cout << "Running: " << cmd << '\n';
+		//std::cout << "Running: " << cmd << '\n';
 		if (!runCommand(cmd)) {
-			std::cout << "Error compiling file: " << in.string() << '\n';
+			std::cout << "Error compiling file: " + in.string() + '\n';
 			return;
 		}
 	}
 
-	void buildProject() {
+	void buildProject(int maxWorkers) {
 		toml::value data;
 		try {
 			data = toml::parse(fs::current_path() / "wircan.toml");
@@ -156,8 +161,9 @@ private:
 		props.fromToml(data);
 
 		fs::create_directories(props.buildDir);
-		
-		bool modified = false;
+
+		std::stack<fs::path> rebuild = {};
+
 		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.sourceDir)) {
 			if (entry.is_regular_file()) {
 				if (!vectorContains(props.fileTypes, entry.path().extension().string())) continue;
@@ -165,8 +171,7 @@ private:
 				fs::path oPath = fs::current_path() / props.buildDir / entry.path().lexically_relative(props.sourceDir);
 				oPath.replace_extension(".o");
 				if (!fs::exists(oPath)) {
-					compile(entry.path(), oPath, props);
-					modified = true;
+					rebuild.push(entry.path());
 					continue;
 				}
 
@@ -174,8 +179,7 @@ private:
 				dPath.replace_extension(".d");
 				std::optional<DependencyFile> deps = DependencyFile::parseFromFile(dPath);
 				if (!deps.has_value()) {
-					compile(entry.path(), oPath, props);
-					modified = true;
+					rebuild.push(entry.path());
 					continue;
 				}
 
@@ -192,24 +196,54 @@ private:
 				}
 
 				if (!skip) {
-					compile(entry.path(), oPath, props);
-					modified = true;
+					rebuild.push(entry.path());
 				}
 			}
 		}
 
-		if (fs::exists(props.name) && !modified) {
+		if (fs::exists(props.name) && rebuild.size() == 0) {
 			std::cout << "Current build is up to date!\n";
 			return;
 		}
 
+		std::mutex mtx;
+		std::latch completed(rebuild.size());
+
+		std::vector<std::jthread> workers;
+
+		for (int i = 0; i < maxWorkers; i++) {
+			workers.emplace_back([&mtx, &completed, &rebuild, props] {
+				while (true) {
+					fs::path todo;
+					{
+						std::lock_guard lock(mtx);
+
+						if (rebuild.empty()) return;
+
+						todo = rebuild.top();
+						rebuild.pop();
+					}
+
+					fs::path oPath = fs::current_path() / props.buildDir / todo.lexically_relative(props.sourceDir);
+					oPath.replace_extension(".o");
+
+					compile(todo, oPath, props);
+					completed.count_down();
+				}
+				});
+		}
+
+		completed.wait();
+
 		std::string cmd = props.compiler + ' ' + props.linkerFlags + ' ';
 
 		for (const fs::path& lib : props.libDirs) {
+			if (lib.string() == "") continue;
 			cmd += "-L" + lib.string() + ' ';
 		}
 
 		for (const std::string& lib : props.libs) {
+			if (lib == "") continue;
 			cmd += "-l" + lib + ' ';
 		}
 
@@ -219,7 +253,7 @@ private:
 			}
 		}
 		cmd += "-o " + props.name;
-		std::cout << "Linking: " << cmd << '\n';
+		std::cout << "Linking files...\n";
 		if (!runCommand(cmd)) {
 			std::cout << "Error linking files!\n";
 		}
@@ -231,14 +265,55 @@ private:
 public:
 	BuildSystem() = default;
 
-	void run(const std::string& action) {
-		std::string cmd = trim(action);
+	void run(int size, char* args[]) {
+		std::string cmd = args[1];
+		std::string param = "";
+		if (size == 3) {
+			param = args[2];
+		}
+		else if (size > 3) {
+			std::cout << "Too many arguments given!\n";
+		}
 
 		if (cmd == "init") {
+			if (param != "") {
+				std::cout << "Invalid arguments!\n";
+				return;
+			}
 			generateProject();
 		}
 		else if (cmd == "build") {
-			buildProject();
+			if (param == "") {
+				buildProject(1);
+				return;
+			}
+
+			if (param.rfind("-j", 0) != 0) {
+				std::cout << "Invalid arguments!\n";
+				return;
+			}
+
+			std::string numberPart = param.substr(2);
+
+			if (numberPart.empty()) {
+				std::cout << "Invalid arguments!\n";
+				return;
+			}
+
+			for (char c : numberPart) {
+				if (!std::isdigit(static_cast<unsigned char>(c))) {
+					std::cout << "Invalid arguments!\n";
+					return;
+				}
+			}
+
+			int x = std::stoi(numberPart);
+			if (x < 1) {
+				std::cout << "You must dedicate at least 1 thread!\n";
+				return;
+			}
+			buildProject(x);
+			
 		}
 		else {
 			std::cout << "Invalid argument: " << cmd << '\n';
