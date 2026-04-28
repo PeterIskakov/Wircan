@@ -6,6 +6,8 @@ module;
 #include <iostream>
 #include <cstdlib>
 
+#include "toml.hpp"
+
 export module buildsys;
 
 import utils;
@@ -18,11 +20,11 @@ bool isCppExtension(const std::string& ext) {
 
 bool runCommand(const std::string& cmd) {
 	int ret = std::system(cmd.c_str());
-//#ifdef _WIN32
-//	int code = ret;
-//#else
-//	int code = WIFEXITED(ret) ? WEXITSTATUS(ret) : -1;
-//#endif
+#ifdef _WIN32
+	int code = ret;
+#else
+	int code = WIFEXITED(ret) ? WEXITSTATUS(ret) : -1;
+#endif
 	return ret == 0;
 }
 
@@ -34,33 +36,39 @@ struct BuildProperties {
 	fs::path includeDir = fs::current_path() / "src";
 	fs::path buildDir = fs::current_path() / "build";
 	
-	IniFile toIni() const {
-		IniFile ini = {};
-		ini.set(IniFile::DEFAULT_GROUP, "name", name);
-		ini.set("building", "compiler", compiler);
-		ini.set("building", "flags", flags);
-		ini.set("directories", "source", sourceDir.lexically_relative(fs::current_path()).generic_string());
-		ini.set("directories", "include", includeDir.lexically_relative(fs::current_path()).generic_string());
-		ini.set("directories", "build", buildDir.lexically_relative(fs::current_path()).generic_string());
-		return ini;
+	toml::value toToml() const {
+		toml::value v = toml::table{};
+
+		v["name"] = name;
+
+		v["building"] = toml::table{};
+		v["building"]["compiler"] = compiler;
+		v["building"]["flags"] = flags;
+
+		v["directories"] = toml::table{};
+		v["directories"]["source"] = sourceDir.lexically_relative(fs::current_path()).generic_string();
+		v["directories"]["include"] = includeDir.lexically_relative(fs::current_path()).generic_string();
+		v["directories"]["build"] = buildDir.lexically_relative(fs::current_path()).generic_string();
+
+		return v;
 	}
 
-	void fromIni(const IniFile& ini) {
-		name = ini.getValue(IniFile::DEFAULT_GROUP, "name");
-		compiler = ini.getValue("building", "compiler");
-		flags = ini.getValue("building", "flags");
-		sourceDir = { ini.getValue("directories", "source") };
-		includeDir = { ini.getValue("directories", "include") };
-		buildDir = { ini.getValue("directories", "build") };
+	void fromToml(const toml::value& data) {
+		name = toml::find<std::string>(data, "name");
+		compiler = toml::find<std::string>(data, "building", "compiler");
+		flags = toml::find<std::string>(data, "building", "flags");
+		sourceDir = fs::path{ toml::find<std::string>(data, "directories", "source") };
+		includeDir = fs::path{ toml::find<std::string>(data, "directories", "include") };
+		buildDir = fs::path{ toml::find<std::string>(data, "directories", "build") };
 	}
 };
 
 export class BuildSystem {
 private:
 	void generateProject() {
-		fs::path iniPath = fs::current_path() / "wircan.ini";
-		if (fs::exists(iniPath)) {
-			std::cout << "A wircan.ini already exists in this directory!\n";
+		fs::path tomlPath = fs::current_path() / "wircan.toml";
+		if (fs::exists(tomlPath)) {
+			std::cout << "A wircan.toml already exists in this directory!\n";
 			return;
 		}
 
@@ -73,15 +81,15 @@ private:
 			props.name = trimmed;
 		}
 
-		IniFile ini = props.toIni();
-		if (ini.saveTo(iniPath)) {
-			fs::create_directories(props.sourceDir); 
-			fs::create_directories(props.includeDir);
-			std::cout << "Project successfully initialized!\n";
-		}
-		else {
+		toml::value data = props.toToml();
+		std::ofstream file(tomlPath);
+		if (!file.is_open()) {
 			std::cout << "Something went wrong during project initialization!\n";
 		}
+		file << data;
+		fs::create_directories(props.sourceDir);
+		fs::create_directories(props.includeDir);
+		std::cout << "Project successfully initialized!\n";
 	}
 
 	void compile(const fs::path& in, const fs::path& out, const BuildProperties& props) {
@@ -97,15 +105,19 @@ private:
 	}
 
 	void buildProject() {
-		std::optional<IniFile> file = IniFile::loadFrom(fs::current_path() / "wircan.ini");
-		if (!file.has_value()) {
-			std::cout << "No valid wircan.ini in this directory!\n";
+		toml::value data;
+		try {
+			data = toml::parse(fs::current_path() / "wircan.toml");
+		}
+		catch (const std::runtime_error& e) {
+			std::cout << "Could not load wircan.toml:\n";
+			std::cout << e.what() << '\n';
 			return;
 		}
-		IniFile ini = file.value();
 
 		BuildProperties props = {};
-		props.fromIni(ini);
+		props.fromToml(data);
+
 		fs::create_directories(props.buildDir);
 		
 		bool modified = false;

@@ -131,6 +131,9 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="utils.ixx" />
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="toml.hpp" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
