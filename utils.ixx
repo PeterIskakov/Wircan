@@ -5,6 +5,7 @@ module;
 #include <fstream>
 #include <optional>
 #include <vector>
+#include <algorithm>
 #include <map>
 
 export module utils;
@@ -23,6 +24,10 @@ std::string rtrim(const std::string& s) {
 
 export std::string trim(const std::string& s) {
 	return ltrim(rtrim(s));
+}
+
+export template <typename T> bool vectorContains(const std::vector<T>& vec, const T& item) {
+	return std::find(vec.begin(), vec.end(), item) != vec.end();
 }
 
 export struct DependencyFile {

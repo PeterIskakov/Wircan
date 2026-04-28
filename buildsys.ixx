@@ -3,8 +3,10 @@ module;
 #include <span>
 #include <string>
 #include <filesystem>
+#include <algorithm>
 #include <iostream>
 #include <cstdlib>
+#include <vector>
 
 #include "toml.hpp"
 
@@ -13,10 +15,6 @@ export module buildsys;
 import utils;
 
 namespace fs = std::filesystem;
-
-bool isCppExtension(const std::string& ext) {
-	return ext == ".cpp" || ext == ".ixx" || ext == ".cppm" || ext == ".cxx" || ext == ".c++" || ext == ".c";
-}
 
 bool runCommand(const std::string& cmd) {
 	int ret = std::system(cmd.c_str());
@@ -30,11 +28,19 @@ bool runCommand(const std::string& cmd) {
 
 struct BuildProperties {
 	std::string name = "MyProject";
+
 	std::string compiler = "clang";
-	std::string flags = "-MMD -std=c++20";
+	std::string standard = "c++20";
+	std::string compilerFlags = "";
+	std::vector<std::string> fileTypes = { ".cpp", ".c", ".cc", ".cxx", ".ixx", ".cppm", ".mxx", ".ccm" };
+
 	fs::path sourceDir = fs::current_path() / "src";
-	fs::path includeDir = fs::current_path() / "src";
 	fs::path buildDir = fs::current_path() / "build";
+	std::vector<fs::path> includeDirs = {};
+	std::vector<fs::path> libDirs = {};
+
+	std::string linkerFlags = "";
+	std::vector<std::string> libs = {};
 	
 	toml::value toToml() const {
 		toml::value v = toml::table{};
@@ -43,23 +49,50 @@ struct BuildProperties {
 
 		v["building"] = toml::table{};
 		v["building"]["compiler"] = compiler;
-		v["building"]["flags"] = flags;
+		v["building"]["standard"] = standard;
+		v["building"]["flags"] = compilerFlags;
+		v["building"]["extensions"] = fileTypes;
 
 		v["directories"] = toml::table{};
 		v["directories"]["source"] = sourceDir.lexically_relative(fs::current_path()).generic_string();
-		v["directories"]["include"] = includeDir.lexically_relative(fs::current_path()).generic_string();
 		v["directories"]["build"] = buildDir.lexically_relative(fs::current_path()).generic_string();
+
+		toml::array includeDirsArray;
+		for (const fs::path& dir : includeDirs)
+			includeDirsArray.push_back(dir.lexically_relative(fs::current_path()).generic_string());
+		v["directories"]["includes"] = includeDirsArray;
+
+		toml::array libDirsArray;
+		for (const fs::path& dir : libDirs)
+			libDirsArray.push_back(dir.lexically_relative(fs::current_path()).generic_string());
+		v["directories"]["libraries"] = libDirsArray;
+
+		v["linking"] = toml::table{};
+		v["linking"]["flags"] = linkerFlags;
+		v["linking"]["libraries"] = libs;
 
 		return v;
 	}
 
 	void fromToml(const toml::value& data) {
 		name = toml::find<std::string>(data, "name");
+
 		compiler = toml::find<std::string>(data, "building", "compiler");
-		flags = toml::find<std::string>(data, "building", "flags");
+		standard = toml::find<std::string>(data, "building", "standard");
+		compilerFlags = toml::find<std::string>(data, "building", "flags");
+		fileTypes = toml::find<std::vector<std::string>>(data, "building", "extensions");
+
 		sourceDir = fs::path{ toml::find<std::string>(data, "directories", "source") };
-		includeDir = fs::path{ toml::find<std::string>(data, "directories", "include") };
 		buildDir = fs::path{ toml::find<std::string>(data, "directories", "build") };
+		includeDirs = {};
+		for (const std::string& dir : toml::find<std::vector<std::string>>(data, "directories", "includes"))
+			includeDirs.push_back(fs::path{ dir });
+		libDirs = {};
+		for (const std::string& dir : toml::find<std::vector<std::string>>(data, "directories", "libraries"))
+			libDirs.push_back(fs::path{ dir });
+
+		linkerFlags = toml::find<std::string>(data, "linking", "flags");
+		libs = toml::find<std::vector<std::string>>(data, "linking", "libraries");
 	}
 };
 
@@ -88,7 +121,6 @@ private:
 		}
 		file << data;
 		fs::create_directories(props.sourceDir);
-		fs::create_directories(props.includeDir);
 		std::cout << "Project successfully initialized!\n";
 	}
 
@@ -96,7 +128,12 @@ private:
 		std::cout << "Compiling file: " << in.string() << '\n';
 		fs::create_directories(out.parent_path());
 
-		std::string cmd = props.compiler + ' ' + props.flags + " -c " + in.string() + " -o " + out.string();
+		std::string includes = "";
+		for (const fs::path& inc : props.includeDirs) {
+			includes += " -I" + inc.string();
+		}
+
+		std::string cmd = props.compiler + " -MMD -std=" + props.standard + ' ' + props.compilerFlags + includes + " -c " + in.string() + " -o " + out.string();
 		std::cout << "Running: " << cmd << '\n';
 		if (!runCommand(cmd)) {
 			std::cout << "Error compiling file: " << in.string() << '\n';
@@ -122,7 +159,9 @@ private:
 		
 		bool modified = false;
 		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.sourceDir)) {
-			if (entry.is_regular_file() && isCppExtension(entry.path().extension().string())) {
+			if (entry.is_regular_file()) {
+				if (!vectorContains(props.fileTypes, entry.path().extension().string())) continue;
+
 				fs::path oPath = fs::current_path() / props.buildDir / entry.path().lexically_relative(props.sourceDir);
 				oPath.replace_extension(".o");
 				if (!fs::exists(oPath)) {
@@ -164,7 +203,16 @@ private:
 			return;
 		}
 
-		std::string cmd = props.compiler + ' ';
+		std::string cmd = props.compiler + ' ' + props.linkerFlags + ' ';
+
+		for (const fs::path& lib : props.libDirs) {
+			cmd += "-L" + lib.string() + ' ';
+		}
+
+		for (const std::string& lib : props.libs) {
+			cmd += "-l" + lib + ' ';
+		}
+
 		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.buildDir)) {
 			if (entry.is_regular_file() && entry.path().extension() == ".o") {
 				cmd += entry.path().string() + ' ';
