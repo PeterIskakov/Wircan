@@ -163,6 +163,7 @@ private:
 		fs::create_directories(props.buildDir);
 
 		std::stack<fs::path> rebuild = {};
+		std::string oFiles = "";
 
 		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.sourceDir)) {
 			if (entry.is_regular_file()) {
@@ -170,6 +171,7 @@ private:
 
 				fs::path oPath = fs::current_path() / props.buildDir / entry.path().lexically_relative(props.sourceDir);
 				oPath.replace_extension(".o");
+				oFiles += oPath.string() + ' ';
 				if (!fs::exists(oPath)) {
 					rebuild.push(entry.path());
 					continue;
@@ -247,12 +249,10 @@ private:
 			cmd += "-l" + lib + ' ';
 		}
 
-		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(props.buildDir)) {
-			if (entry.is_regular_file() && entry.path().extension() == ".o") {
-				cmd += entry.path().string() + ' ';
-			}
-		}
-		cmd += "-o " + props.name;
+		cmd += oFiles + "-o " + props.name;
+#ifdef _WIN32
+		cmd += ".exe";
+#endif
 		std::cout << "Linking files...\n";
 		if (!runCommand(cmd)) {
 			std::cout << "Error linking files!\n";
